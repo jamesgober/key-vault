@@ -516,8 +516,9 @@ default.
   defragmentation fails. Copies `f` makes are not wiped. Returns
   `Error::LockedOut` if the vault or this key is locked out. `f` may
   call `with_key` again (1.2): the inner call gets its own locked
-  buffer. Readers take no lock and write no shared memory, so threads
-  reading the same key do not slow each other down (1.2).
+  buffer. Readers write no shared memory (1.2; they lock only their own
+  thread's registry slot, 1.3), so threads reading the same key do not
+  slow each other down.
 - `rotate(handle, new_key: RawKey) -> Result<()>` — atomic swap.
   Concurrent readers see either the old or the new fragmentation,
   never a torn read. Returns `Error::KeyNotFound` if a concurrent

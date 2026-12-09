@@ -19,8 +19,8 @@ For the operations downstream callers actually hit on the hot path —
 its 1.0 design targets at the key sizes that matter for symmetric
 crypto (16 / 32 / 64 bytes). One-shot defragment is <150ns for
 typical key sizes and stays under 500ns at 256 bytes. Construction is
-sub-microsecond. Since 1.2 a read takes no lock and writes no shared
-memory, so threads reading one key scale like threads reading separate
+about 2 us with 32 registry slots (1.3; sub-microsecond before). Since 1.2 a read writes no shared memory (since 1.3
+it locks only its own thread's registry slot), so threads reading one key scale like threads reading separate
 keys (see §3 "Concurrent reads"; before 1.2 every read of a key wrote to
 one shared reference count).
 
@@ -71,7 +71,7 @@ the latest measurement on the reference machine (see §2).
 | Key access (`with_key`, defrag, with codex), 32 B | <1 µs | **~72 ns** | ✅ |
 | Key access (`with_key`, defrag, with codex), 64 B | <1 µs | **~126 ns** | ✅ |
 | Key access (`with_key`, defrag, with codex), 256 B | <1 µs | **~439 ns** | ✅ |
-| Key access concurrent (lock-free, no degradation) | lock-free | no shared writes on the read path since 1.2; same-key and own-key reads scale alike (§3) | ✅ |
+| Key access concurrent (no degradation) | lock-free | no shared writes on the read path since 1.2 (a per-thread slot lock since 1.3); same-key and own-key reads scale alike (§3) | ✅ |
 | Memory overhead per key | <16 KiB | **~5 KiB** observed (1000-key RSS delta on Linux) | ✅ |
 | Allocations per `with_key` (no-op audit sink) | zero | **0** measured by dhat over 100,000 iterations | ✅ |
 
@@ -192,24 +192,37 @@ what matters:
 In 1.1 a shared key reached about 60% of the own-key rate; in 1.2 the
 two are the same within noise.
 
-1.3 replaced `arc-swap` with the crate's own registry cell. The two were
-run alternately (1.2.0, 1.3.0, 1.2.0, 1.3.0) on the same machine, Linux
-(WSL2), 20,000 reads per thread, 32-byte key:
+1.3 replaced `arc-swap` with the crate's own registry cell: a locked
+slot per group of threads, each with its own `Arc` of the snapshot on its
+own line. A read locks its thread's slot, clones that `Arc` and unlocks:
+four uncontended atomic operations where `arc-swap` needed about two, and
+no line written by another reader. The two were run alternately (1.2.0,
+1.3.0, 1.2.0, 1.3.0) on the same machine, Linux (WSL2) on 32 hardware
+threads (32 slots), 20,000 reads per thread, 32-byte key:
 
 | | `with_key`, one thread | 16 threads, one shared key | 16 threads, one key each | 4 readers, 1 rotator |
 |---|---|---|---|---|
-| 1.2.0 | 28.9 / 30.7 ns | 204 / 212 Mreads/s | 209 / 153 Mreads/s | 81 / 79 Mreads/s |
-| 1.3.0 | 28.0 / 29.0 ns | 213 / 163 Mreads/s | 216 / 174 Mreads/s | 82 / 74 Mreads/s |
+| 1.2.0 | 30.1 / 35.5 ns | 183 / 185 Mreads/s | 188 / 181 Mreads/s | 63 / 64 Mreads/s |
+| 1.3.0 | 39.9 / 39.1 ns | 169 / 179 Mreads/s | 169 / 173 Mreads/s | 56 / 58 Mreads/s |
 
-The second round ran beside another job, so its spread is wider; the
-two versions are the same within that noise. Run `cargo bench --bench
+A read costs about 4 to 10 ns more and concurrent reads 3 to 10% less;
+reads of one shared key still scale like reads of separate keys. A write
+makes one copy of the snapshot per slot:
+
+| | vault construction | `register`, 16 B | `rotate`, 16 B | `register`, 256 B |
+|---|---|---|---|---|
+| 1.2.0 | 0.60 / 0.65 us | 1.8 / 1.7 us | 1.6 / 1.8 us | 29.9 / 29.9 us |
+| 1.3.0 | 2.1 / 2.3 us | 5.9 / 6.6 us | 4.2 / 4.4 us | 33.5 / 35.0 us |
+
+That is about 130 ns per slot per write, so up to about 8 us with the
+64-slot maximum; it does not depend on the number of keys. Run `cargo bench --bench
 concurrent_access` on a quiet machine for clean figures.
 
 A separate `reads_during_rotation` bench drives 4 reader threads while
 another thread rotates the key continuously. Readers never wait for the
 writer: writers take a mutex among themselves (since 1.0.2) and swap
-each slot's pointer (1.3; `ArcSwap::swap` before), and a reader never
-takes a lock.
+each slot's `Arc` under that slot's lock (1.3; `ArcSwap::swap` before),
+which a reader on that slot waits for only as long as a pointer swap.
 
 ### Fragment strategies (`fragment_strategies.rs`)
 

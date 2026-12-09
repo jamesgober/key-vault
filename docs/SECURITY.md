@@ -344,7 +344,7 @@ Without the `std` feature the crate is `#![no_std]` with `alloc`. The vault work
 
 ## Concurrency
 
-Reads load a registry snapshot (lock-free `ArcSwap` with `std`) and take no reference count on the key (1.2). Writes are serialized by a writer mutex; each writer re-checks its precondition under the lock, so two concurrent `register` calls with the same name cannot both succeed, and `rotate` cannot return `Ok` for a key that a concurrent `unregister` removed. A `with_key` may be called from inside another `with_key` callback (1.2): the inner call reassembles into a locked buffer of its own.
+Reads load a registry snapshot (with `std`, from the reading thread's own locked slot of the registry cell, 1.3; `ArcSwap` before) and take no reference count on the key (1.2). Writes are serialized by a writer mutex; each writer re-checks its precondition under the lock, so two concurrent `register` calls with the same name cannot both succeed, and `rotate` cannot return `Ok` for a key that a concurrent `unregister` removed. A `with_key` may be called from inside another `with_key` callback (1.2): the inner call reassembles into a locked buffer of its own.
 
 ---
 

@@ -8,10 +8,10 @@
 //!
 //! Reads (`with_key`, `contains`, `metadata`, `handle_for_name`) load a
 //! snapshot of the registry: with `std` from the reading thread's own
-//! slot of the registry cell (a lock no other thread normally takes, since
-//! 1.3), with a short spin lock without it. A read takes no reference count on the key it
-//! reads (since 1.2), so threads reading the same key do not write to a
-//! shared cache line. Writes (`register`, `unregister`, `rotate`) are
+//! slot of the registry cell, a lock and a reference count no other
+//! thread normally touches (since 1.3); with a short spin lock without
+//! it. A read takes no reference count on the key it reads (since 1.2),
+//! so threads reading the same key do not write to a shared cache line. Writes (`register`, `unregister`, `rotate`) are
 //! serialized by an internal writer lock: each one re-checks the registry
 //! and installs its change while holding the lock, so a duplicate name
 //! cannot be inserted twice and `rotate` cannot report success for a key
@@ -108,7 +108,7 @@ fn id_hash(id: KeyId) -> u64 {
 type Registry = crate::sync::ArcCell<Snapshot>;
 
 /// What `Registry::load` returns.
-type SnapshotGuard<'a> = crate::sync::Guard<'a, Snapshot>;
+type SnapshotGuard = crate::sync::Guard<Snapshot>;
 
 /// Context string for deriving a 32-byte normalization key from a
 /// caller-supplied one (BLAKE3 `derive_key` mode). Changing it changes
@@ -1162,7 +1162,7 @@ impl KeyVault {
                 by_id: current.by_id.insert(id_hash(id), id, entry).0,
                 by_name: current.by_name.insert(name_hash, name.clone(), id).0,
             };
-            self.inner.keys.swap(Arc::new(next))
+            self.inner.keys.swap(next)
         };
         // Release the old snapshot outside the writer lock.
         drop(previous);
@@ -1194,7 +1194,7 @@ impl KeyVault {
                 Some((by_name, _)) => by_name,
                 None => current.by_name.clone(),
             };
-            let previous = self.inner.keys.swap(Arc::new(Snapshot { by_id, by_name }));
+            let previous = self.inner.keys.swap(Snapshot { by_id, by_name });
             (previous, entry.name.clone(), entry.name_hash)
         };
         // The removed entry's fragments are freed (and zeroed) here, or
@@ -1248,8 +1248,9 @@ impl KeyVault {
     ///
     /// # Concurrency
     ///
-    /// Reads take no lock and write no shared memory, so threads reading
-    /// the same key do not slow each other down (since 1.2).
+    /// Reads write no shared memory (since 1.2; with `std` they lock only
+    /// the reading thread's own registry slot, since 1.3), so threads
+    /// reading the same key do not slow each other down.
     ///
     /// # Errors
     ///
@@ -1284,7 +1285,7 @@ impl KeyVault {
     #[cfg(feature = "std")]
     fn read_key<F, T>(
         &self,
-        snapshot: SnapshotGuard<'_>,
+        snapshot: SnapshotGuard,
         id: KeyId,
         f: F,
     ) -> Result<(T, Option<String>)>
@@ -1302,7 +1303,7 @@ impl KeyVault {
     #[cfg(not(feature = "std"))]
     fn read_key<F, T>(
         &self,
-        snapshot: SnapshotGuard<'_>,
+        snapshot: SnapshotGuard,
         id: KeyId,
         f: F,
     ) -> Result<(T, Option<String>)>
@@ -1322,7 +1323,7 @@ impl KeyVault {
     /// snapshot until it is released here.
     fn read_into<F, T>(
         &self,
-        snapshot: SnapshotGuard<'_>,
+        snapshot: SnapshotGuard,
         id: KeyId,
         scratch: Option<&mut Scratch>,
         f: F,
@@ -1452,7 +1453,7 @@ impl KeyVault {
                 by_id: current.by_id.insert(id_hash(id), id, entry).0,
                 by_name: current.by_name.clone(),
             };
-            self.inner.keys.swap(Arc::new(next))
+            self.inner.keys.swap(next)
         };
         drop(previous);
         self.emit_audit(&name, AccessKind::Rotate, Cow::Borrowed(""));
@@ -3364,7 +3365,7 @@ mod tests {
             by_id: current.by_id.insert(id_hash(id), id, entry).0,
             by_name: current.by_name.clone(),
         };
-        v.inner.keys.store(Arc::new(next));
+        v.inner.keys.store(next);
     }
 
     #[test]
@@ -3608,7 +3609,7 @@ mod tests {
             });
             map.by_id = map.by_id.insert(id_hash(id), id, entry).0;
         }
-        v.inner.keys.store(Arc::new(map));
+        v.inner.keys.store(map);
     }
 
     /// Spin until another thread holds the registry writer lock, or the
@@ -4858,7 +4859,7 @@ mod regression_tests {
             });
             map.by_id = map.by_id.insert(id_hash(id), id, entry).0;
         }
-        v.inner.keys.store(Arc::new(map));
+        v.inner.keys.store(map);
     }
 
     // ----- Read path -----

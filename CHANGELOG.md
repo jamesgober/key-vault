@@ -51,15 +51,17 @@ dependencies fewer. No breaking changes; `KeychainFetch` and
 ### Changed
 
 - The registry no longer uses `arc-swap`. Its replacement (`src/sync.rs`)
-  keeps a slot per group of threads, each on its own 128-byte line with
-  a pointer to the snapshot and a reader count. A read is two atomic
-  operations on its own thread's slot, with no lock and no reference
-  count; a write points every slot at the new snapshot and never waits
-  for readers, and a replaced snapshot still in use is dropped by the
-  last reader to leave its slot. Measured against 1.2.0, alternating on
-  one machine: `with_key` 28-29 ns (1.2: 29-31 ns), 16 threads reading
-  one key 163-213 Mreads/s (1.2: 204-212); the same within noise. See
-  `docs/PERFORMANCE.md`.
+  keeps a locked slot per group of threads, each on its own 128-byte line
+  with its own `Arc` of the snapshot (padded to its own line too). A read
+  locks its thread's slot, clones that `Arc` and unlocks; a write swaps a
+  fresh `Arc` into every slot without waiting for readers, and a reader
+  still holding a replaced snapshot keeps it alive through its own
+  reference. No `unsafe` code; model-checked with loom. Cost against
+  1.2.0, measured alternately on one machine with 32 slots: a read about
+  4 to 10 ns more (`with_key` 39-40 ns against 30-35 ns), concurrent reads
+  3 to 10% less, a write about 2.5 to 4.5 us more (`register` of a 16-byte
+  key 5.9-6.6 us against 1.7-1.8 us), vault construction 2.1-2.3 us
+  against 0.6 us. See `docs/PERFORMANCE.md`.
 - The Windows calls (`VirtualLock`, `VirtualAlloc`, `VirtualProtect`, the
   working-set calls and the rest) are declared in `src/win32.rs` instead
   of coming from `windows-sys`. The declarations are checked against the
@@ -75,12 +77,20 @@ dependencies fewer. No breaking changes; `KeychainFetch` and
   that the next read is `SecretNotFound`. systemd credentials on Linux
   against a temporary `$CREDENTIALS_DIRECTORY`. CI runs each on its own
   OS with only `std` and `fetcher-os` enabled.
-- The cell: slot count and alignment, a write reaching every slot, a
-  replaced value kept alive by the reader using it and dropped when it
-  leaves, a write inside a read on the same thread, and readers racing
-  writes seeing values in order with every replaced value dropped by the
-  end. Miri (`-Zmiri-strict-provenance`, six seeds) over the cell tests:
-  no undefined behaviour.
+- A loom model of the registry cell, run in CI as its own job, over
+  every interleaving of: two readers against a writer replacing the key,
+  two writers racing with a reader, and a reader holding a key across a
+  replace by another thread and one of its own. The model key is wiped
+  and counted by its `Drop`; every read checks the key is intact and not
+  yet dropped, and afterwards every replaced key has been dropped exactly
+  once and the current one not at all.
+- Unit tests of the cell: slot and value alignment, a write reaching
+  every slot, a replaced value kept alive by the reader holding it, a
+  write inside a read, and readers racing writes seeing values in order.
+  Miri (`-Zmiri-strict-provenance`) over them: no undefined behaviour.
+- `serde_json` and `pin-project-lite` (development dependencies only)
+  updated in `Cargo.lock` for RUSTSEC-2026-0649, -0650 and -0659 and a
+  yanked release.
 - `cargo semver-checks` against 1.2.0: 196 checks pass, no semver update
   required.
 

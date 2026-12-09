@@ -61,6 +61,22 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo +${{ matrix.rust }} test --no-default-features --features std,fetcher-os --test os_fetch_systemd
 
+  # Loom model of the registry cell (`src/sync.rs`): concurrent readers
+  # against a writer, two writers racing, and a reader holding a key
+  # across a replace, over every interleaving.
+  loom:
+    name: loom (registry cell)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: loom
+      - run: cargo test --release --lib sync::loom_model
+        env:
+          RUSTFLAGS: "--cfg loom -D warnings"
+
   # `no_std` + `alloc`: build the library for a bare-metal target (no OS,
   # no getrandom backend, no 64-bit atomics) and run the vault without
   # `std` on the host.
