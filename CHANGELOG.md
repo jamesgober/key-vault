@@ -66,6 +66,9 @@ dependencies fewer. No breaking changes; `KeychainFetch` and
   working-set calls and the rest) are declared in `src/win32.rs` instead
   of coming from `windows-sys`. The declarations are checked against the
   documented struct sizes in tests.
+- `zeroize` without its `derive` feature, which nothing used: no
+  proc-macro crates (`zeroize_derive`, `syn`, `quote`, `proc-macro2`) in
+  the build.
 - Every new `unsafe` block carries a SAFETY comment;
   `unsafe_op_in_unsafe_fn` and `clippy::undocumented_unsafe_blocks` stay
   denied. MSRV stays 1.85.

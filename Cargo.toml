@@ -124,8 +124,9 @@ getrandom = { version = "0.2", features = ["custom"] }
 # the vault wipe hasher state and digests that are derived from key bytes.
 blake3 = { version = "1.5", default-features = false, features = ["zeroize"] }
 
-# Wiping of secret-bearing buffers (always on).
-zeroize = { version = "1.7", features = ["derive"] }
+# Wiping of secret-bearing buffers (always on). No derive macros: none
+# are used, and the derive feature brings a proc-macro chain.
+zeroize = "1.7"
 
 # Optional - OS keychain integration
 keyring = { version = "3", optional = true }
