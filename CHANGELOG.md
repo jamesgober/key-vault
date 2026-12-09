@@ -25,6 +25,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-12-09
+
+Minor release: a fetcher for each operating system's own credential
+store with no dependency, a typed error for a missing secret, and two
+dependencies fewer. No breaking changes; `KeychainFetch` and
+`fetcher-keychain` are unchanged.
+
+### Added
+
+- `OsFetch` (feature `fetcher-os`, implies `std`): reads a text secret by
+  name from Credential Manager on Windows (a generic credential, through
+  `CredReadW`), the Keychain on macOS (a generic password whose service is
+  the name, through `SecItemCopyMatching`), or systemd credentials on
+  other Unix systems (`$CREDENTIALS_DIRECTORY/<name>`, one trailing
+  newline removed). The platform calls are declared in the crate, so the
+  feature adds no dependency. `OsFetch::new` refuses names that would
+  mean different things on different platforms (empty, over 255 bytes,
+  control characters, `/`, `\`, `.` and `..`). `fetcher-all` includes it.
+- `Error::SecretNotFound { source, name }`: the store holds no secret
+  under the name. `OsFetch` returns it on every platform; a store that
+  cannot be reached (Linux: `$CREDENTIALS_DIRECTORY` not set) stays
+  `Acquisition`.
+
+### Changed
+
+- The registry no longer uses `arc-swap`. Its replacement (`src/sync.rs`)
+  keeps a slot per group of threads, each on its own 128-byte line with
+  a pointer to the snapshot and a reader count. A read is two atomic
+  operations on its own thread's slot, with no lock and no reference
+  count; a write points every slot at the new snapshot and never waits
+  for readers, and a replaced snapshot still in use is dropped by the
+  last reader to leave its slot. Measured against 1.2.0, alternating on
+  one machine: `with_key` 28-29 ns (1.2: 29-31 ns), 16 threads reading
+  one key 163-213 Mreads/s (1.2: 204-212); the same within noise. See
+  `docs/PERFORMANCE.md`.
+- The Windows calls (`VirtualLock`, `VirtualAlloc`, `VirtualProtect`, the
+  working-set calls and the rest) are declared in `src/win32.rs` instead
+  of coming from `windows-sys`. The declarations are checked against the
+  documented struct sizes in tests.
+- Every new `unsafe` block carries a SAFETY comment;
+  `unsafe_op_in_unsafe_fn` and `clippy::undocumented_unsafe_blocks` stay
+  denied. MSRV stays 1.85.
+
+### Tests
+
+- Credential Manager on Windows and the Keychain on macOS: each test
+  creates a real item, reads it through `OsFetch`, deletes it, and checks
+  that the next read is `SecretNotFound`. systemd credentials on Linux
+  against a temporary `$CREDENTIALS_DIRECTORY`. CI runs each on its own
+  OS with only `std` and `fetcher-os` enabled.
+- The cell: slot count and alignment, a write reaching every slot, a
+  replaced value kept alive by the reader using it and dropped when it
+  leaves, a write inside a read on the same thread, and readers racing
+  writes seeing values in order with every replaced value dropped by the
+  end. Miri (`-Zmiri-strict-provenance`, six seeds) over the cell tests:
+  no undefined behaviour.
+- `cargo semver-checks` against 1.2.0: 196 checks pass, no semver update
+  required.
+
+---
+
 ## [1.2.0] - 2026-11-11
 
 Minor release: security and performance fixes, new API, no breaking

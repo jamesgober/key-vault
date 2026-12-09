@@ -7,8 +7,12 @@
 //!
 //! Built-in fetchers (each behind its own feature, all requiring `std`):
 //!
-//! - `KeychainFetch` (`fetcher-keychain`): OS credential store. UTF-8
-//!   passwords by default, binary secrets with `KeychainFetch::binary`.
+//! - `KeychainFetch` (`fetcher-keychain`): OS credential store through
+//!   the `keyring` crate. UTF-8 passwords by default, binary secrets with
+//!   `KeychainFetch::binary`.
+//! - `OsFetch` (`fetcher-os`, since 1.3): a text secret from the OS's own
+//!   store with no dependency: Windows Credential Manager, the macOS
+//!   Keychain, systemd credentials on other Unix systems.
 //! - `FileFetch` (`fetcher-file`): reads a **plaintext** file. No
 //!   decryption.
 //! - `EnvFetch` (`fetcher-env`): reads an environment variable. The value
@@ -50,6 +54,8 @@ mod env;
 mod file;
 #[cfg(feature = "fetcher-keychain")]
 mod keychain;
+#[cfg(feature = "fetcher-os")]
+mod os;
 #[cfg(feature = "fetcher-tpm")]
 mod tpm;
 
@@ -59,6 +65,8 @@ pub use self::env::EnvFetch;
 pub use self::file::FileFetch;
 #[cfg(feature = "fetcher-keychain")]
 pub use self::keychain::KeychainFetch;
+#[cfg(feature = "fetcher-os")]
+pub use self::os::OsFetch;
 #[cfg(feature = "fetcher-tpm")]
 #[allow(deprecated)]
 pub use self::tpm::TpmFetch;

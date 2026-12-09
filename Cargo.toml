@@ -1,6 +1,6 @@
 [package]
 name = "key-vault"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.85"
 readme = "README.md"
@@ -10,7 +10,7 @@ authors = [
     "James Gober <me@jamesgober.com>"
 ]
 
-description = "In-memory key vault for Rust: page-locked (mlock / VirtualLock), zero-on-drop key storage with opaque handles, atomic rotation, scoped access, fragmentation and codex obfuscation, failure monitoring and audit hooks. Pluggable key fetchers (keychain, file, env)."
+description = "In-memory key vault for Rust: page-locked (mlock / VirtualLock), zero-on-drop key storage with opaque handles, atomic rotation, scoped access, fragmentation and codex obfuscation, failure monitoring and audit hooks. Pluggable key fetchers (OS credential store, keychain, file, env)."
 
 # 5-slot search optimization: vault, keys, encryption, secure, keychain
 keywords = [
@@ -57,7 +57,7 @@ path = "src/lib.rs"
 default = ["std", "mlock", "zeroize", "fragment-standard", "decoy-self-ref"]
 
 # Core
-std = ["dep:arc-swap", "blake3/std", "subtle/std"]  # Standard library (default on)
+std = ["blake3/std", "subtle/std"]  # Standard library (default on)
 mlock = []                            # Deprecated no-op: page locking is always on
 zeroize = []                          # Deprecated no-op: zero-on-drop is always on
 
@@ -71,10 +71,11 @@ fetcher-keychain = [
     "keyring/async-io",
     "keyring/crypto-rust",
 ]                                     # OS keychain (macOS, Windows, Linux Secret Service)
+fetcher-os = ["std"]                  # OS store with no dependency: Credential Manager, Keychain, systemd credentials
 fetcher-file = ["std"]                # Plaintext key file (no decryption; use disk encryption)
 fetcher-env = ["std"]                 # Environment variable
 fetcher-tpm = ["std"]                 # TpmFetch type only: not implemented, fetch() always errors; deprecated
-fetcher-all = ["fetcher-keychain", "fetcher-file", "fetcher-env"]
+fetcher-all = ["fetcher-keychain", "fetcher-os", "fetcher-file", "fetcher-env"]
 
 # Fragment strategy chosen by KeyVaultBuilder::from_features(). When
 # several are on, the first of layered, random, interleaved, standard wins.
@@ -114,9 +115,6 @@ preset-fast = ["std", "fragment-standard", "decoy-random"]
 # Constant-time comparisons (security-critical)
 subtle = { version = "2.5", default-features = false }
 
-# Lock-free read access to vault state (std builds; no_std uses a spin lock)
-arc-swap = { version = "1.7", optional = true }
-
 # Cryptographically secure RNG. `custom` only takes effect on targets
 # getrandom has no backend for (bare metal): there the application must
 # register an RNG with `key_vault::register_rng!`, or linking fails.
@@ -139,18 +137,9 @@ tracing = { version = "0.1", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", default-features = false }
 
-# Windows syscall surface: VirtualLock / VirtualProtect / VirtualAlloc,
-# GetSystemInfo for the page size, GetProcAddress for the WER exclusion
-# API (looked up at run time), Get/SetProcessWorkingSetSize to raise the
-# lock budget.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = [
-    "Win32_Foundation",
-    "Win32_System_Memory",
-    "Win32_System_SystemInformation",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Threading",
-] }
+# Windows: no dependency. The Win32 calls (VirtualLock / VirtualProtect /
+# VirtualAlloc, GetSystemInfo, GetProcAddress, Get/SetProcessWorkingSetSize,
+# and CredReadW for `fetcher-os`) are declared in `src/win32.rs`.
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }

@@ -44,11 +44,11 @@
 
 ## Layers
 
-What each layer does in 1.2, plainly:
+What each layer does in 1.3, plainly:
 
-| Layer | What it is | Status in 1.2 | Protects against | Does NOT protect against |
+| Layer | What it is | Status in 1.3 | Protects against | Does NOT protect against |
 |-------|-----------|---------------|------------------|--------------------------|
-| **1** | Key acquisition (`KeyFetch`) | OS keychain, plaintext file, env var. **`TpmFetch` is not implemented** (always errors; deprecated since 1.1.1) | Hardcoded keys | Anything once the key is in memory |
+| **1** | Key acquisition (`KeyFetch`) | OS credential store with no dependency (`OsFetch`, 1.3), OS keychain through `keyring`, plaintext file, env var. **`TpmFetch` is not implemented** (always errors; deprecated since 1.1.1) | Hardcoded keys | Anything once the key is in memory |
 | **2** | Page locking + dump exclusion | On, up to the OS lock limit. Failures reported (`memory_status`, monitor event) and refusable (`with_strict_locking`); failed pages retried; Windows working set raised as needed; relocked after `fork`. Dump exclusion on Linux, Android, FreeBSD and Windows (WER) | Keys written to swap; keys in core / WER crash dumps | Memory readers; dumps taken by debuggers; macOS core dumps |
 | **3** | Fragmentation | `StandardFragmenter` by default; any strategy with `with_fragmenter` | Scans for a contiguous key | Memory readers: the layout map is in the same memory |
 | **4** | Decoy chunks | **Off** unless `with_decoy` is called | Statistical scans for key-like regions | Memory readers: the layout map marks every decoy |
@@ -78,7 +78,7 @@ Measured on Linux (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for methodolog
 | `with_key` defrag, with codex, 32/256 B | 67 / 432 ns | ✅ all under 1 µs |
 | `register` 16 / 256 B | 1.0 / 16 µs (1.0.2: 5.4 / 100 µs) | ✅ |
 | `register` with 20,000 keys registered (1.2) | 7.8 µs (1.1: 4.2 ms); independent of the number of keys | ✅ |
-| Concurrent reads of one key (1.2) | no lock, no shared writes; scales like reads of separate keys | ✅ lock-free |
+| Concurrent reads of one key (1.2; own registry cell in 1.3) | no lock, no shared writes; scales like reads of separate keys | ✅ lock-free |
 | `report_failure` after 160,000 failures for one name (1.2) | ~33-60 ns (1.1: 137-164 µs) | ✅ bounded |
 | Allocations per `with_key` (default `NoAudit`) | **0** (dhat-measured over 100k iterations) | ✅ zero-alloc hot path |
 | `with_key` with page protection (opt-in) | ~1.4-1.6 µs | two `mprotect` calls per read |
@@ -93,7 +93,7 @@ Run `cargo bench --all-features` to reproduce on your hardware.
 
 ```toml
 [dependencies]
-key-vault = "1.2"
+key-vault = "1.3"
 ```
 
 ```rust
@@ -150,7 +150,7 @@ assert!(status.all_locked());
 
 ```toml
 [dependencies]
-key-vault = { version = "1.2", default-features = false }
+key-vault = { version = "1.3", default-features = false }
 ```
 
 Without `std` the crate needs only `alloc`. Build the vault with `build_with_clock(your_clock)` (there is no `build()`, so a missing clock is a compile error), and on targets without a `getrandom` backend register your hardware RNG with `key_vault::register_rng!(fill_fn)` (linking fails without one). The fetchers, `monitor-tracing` and TEE detection need `std`. On bare metal there is no swap or core dump, so page locking and dump exclusion do not apply. CI builds for `thumbv7em-none-eabihf`.

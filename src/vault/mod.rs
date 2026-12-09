@@ -7,8 +7,9 @@
 //! # Concurrency
 //!
 //! Reads (`with_key`, `contains`, `metadata`, `handle_for_name`) load a
-//! snapshot of the registry: lock-free with `std` (`ArcSwap`), a short
-//! spin lock without it. A read takes no reference count on the key it
+//! snapshot of the registry: with `std` from the reading thread's own
+//! slot of the registry cell (a lock no other thread normally takes, since
+//! 1.3), with a short spin lock without it. A read takes no reference count on the key it
 //! reads (since 1.2), so threads reading the same key do not write to a
 //! shared cache line. Writes (`register`, `unregister`, `rotate`) are
 //! serialized by an internal writer lock: each one re-checks the registry
@@ -42,8 +43,6 @@ use core::hash::Hasher;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
-#[cfg(feature = "std")]
-use arc_swap::ArcSwap;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -106,16 +105,10 @@ fn id_hash(id: KeyId) -> u64 {
 }
 
 /// Atomically replaceable registry snapshot.
-#[cfg(feature = "std")]
-type Registry = ArcSwap<Snapshot>;
-#[cfg(not(feature = "std"))]
 type Registry = crate::sync::ArcCell<Snapshot>;
 
 /// What `Registry::load` returns.
-#[cfg(feature = "std")]
-type SnapshotGuard = arc_swap::Guard<Arc<Snapshot>>;
-#[cfg(not(feature = "std"))]
-type SnapshotGuard = Arc<Snapshot>;
+type SnapshotGuard<'a> = crate::sync::Guard<'a, Snapshot>;
 
 /// Context string for deriving a 32-byte normalization key from a
 /// caller-supplied one (BLAKE3 `derive_key` mode). Changing it changes
@@ -1291,7 +1284,7 @@ impl KeyVault {
     #[cfg(feature = "std")]
     fn read_key<F, T>(
         &self,
-        snapshot: SnapshotGuard,
+        snapshot: SnapshotGuard<'_>,
         id: KeyId,
         f: F,
     ) -> Result<(T, Option<String>)>
@@ -1309,7 +1302,7 @@ impl KeyVault {
     #[cfg(not(feature = "std"))]
     fn read_key<F, T>(
         &self,
-        snapshot: SnapshotGuard,
+        snapshot: SnapshotGuard<'_>,
         id: KeyId,
         f: F,
     ) -> Result<(T, Option<String>)>
@@ -1329,7 +1322,7 @@ impl KeyVault {
     /// snapshot until it is released here.
     fn read_into<F, T>(
         &self,
-        snapshot: SnapshotGuard,
+        snapshot: SnapshotGuard<'_>,
         id: KeyId,
         scratch: Option<&mut Scratch>,
         f: F,
@@ -4280,10 +4273,7 @@ mod page_protection_tests {
         }
         #[cfg(windows)]
         {
-            Some(
-                crate::test_util::virtual_query_protect(addr)
-                    == windows_sys::Win32::System::Memory::PAGE_NOACCESS,
-            )
+            Some(crate::test_util::virtual_query_protect(addr) == crate::win32::PAGE_NOACCESS)
         }
         #[cfg(not(any(target_os = "linux", windows)))]
         {

@@ -49,6 +49,16 @@ pub enum Error {
     /// registered in the vault.
     KeyNotFound,
 
+    /// A fetcher's store holds no secret under the configured name (since
+    /// 1.3; `OsFetch`, feature `fetcher-os`, reports it). A store that cannot be
+    /// reached at all is [`Error::Acquisition`].
+    SecretNotFound {
+        /// Short identifier for the fetcher, as [`Error::Acquisition`]'s.
+        source: Cow<'static, str>,
+        /// The name looked up. A name, never a secret.
+        name: String,
+    },
+
     /// Fragmenting the raw key into the configured storage layout failed.
     ///
     /// Reasons include: invalid configuration (for example `frag_max < frag_min`),
@@ -106,6 +116,9 @@ impl fmt::Display for Error {
                 write!(f, "key acquisition from {source} failed: {reason}")
             }
             Self::KeyNotFound => f.write_str("no key registered under the requested identifier"),
+            Self::SecretNotFound { source, name } => {
+                write!(f, "no secret named {name:?} in the {source} store")
+            }
             Self::Fragment(reason) => write!(f, "fragmentation failed: {reason}"),
             Self::Defragment(reason) => write!(f, "defragmentation failed: {reason}"),
             Self::Decoy(reason) => write!(f, "decoy generation failed: {reason}"),
@@ -154,6 +167,10 @@ mod tests {
     fn debug_does_not_panic_for_any_variant() {
         for e in [
             Error::KeyNotFound,
+            Error::SecretNotFound {
+                source: Cow::Borrowed("os"),
+                name: "x".to_string(),
+            },
             Error::Fragment("x".to_string()),
             Error::Defragment("x".to_string()),
             Error::Decoy("x".to_string()),

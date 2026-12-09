@@ -119,8 +119,8 @@ with large keys, decoys, or page protection (one page or more per key).
 
 ### Windows
 
-- `windows-sys` crate provides `VirtualLock(addr, len)` and
-  `VirtualUnlock(addr, len)`. Both are best-effort and may return
+- `VirtualLock(addr, len)` and `VirtualUnlock(addr, len)` (declared in
+  `src/win32.rs` since 1.3; from `windows-sys` before). Both are best-effort and may return
   zero on failure; the wrapper handles the failure path identically
   to the Unix `mlock` failure.
 - **Lock budget.** Windows lets a process lock only as many pages as

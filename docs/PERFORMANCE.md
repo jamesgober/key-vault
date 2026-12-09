@@ -190,13 +190,26 @@ what matters:
 | 1.2.0 | 7.2 Mreads/s | 46.9 Mreads/s | 41.2 Mreads/s |
 
 In 1.1 a shared key reached about 60% of the own-key rate; in 1.2 the
-two are the same within noise. Run `cargo bench --bench
+two are the same within noise.
+
+1.3 replaced `arc-swap` with the crate's own registry cell. The two were
+run alternately (1.2.0, 1.3.0, 1.2.0, 1.3.0) on the same machine, Linux
+(WSL2), 20,000 reads per thread, 32-byte key:
+
+| | `with_key`, one thread | 16 threads, one shared key | 16 threads, one key each | 4 readers, 1 rotator |
+|---|---|---|---|---|
+| 1.2.0 | 28.9 / 30.7 ns | 204 / 212 Mreads/s | 209 / 153 Mreads/s | 81 / 79 Mreads/s |
+| 1.3.0 | 28.0 / 29.0 ns | 213 / 163 Mreads/s | 216 / 174 Mreads/s | 82 / 74 Mreads/s |
+
+The second round ran beside another job, so its spread is wider; the
+two versions are the same within that noise. Run `cargo bench --bench
 concurrent_access` on a quiet machine for clean figures.
 
 A separate `reads_during_rotation` bench drives 4 reader threads while
 another thread rotates the key continuously. Readers never wait for the
-writer: writers take a mutex among themselves (since 1.0.2) and publish
-with `ArcSwap::swap`, which readers do not block on.
+writer: writers take a mutex among themselves (since 1.0.2) and swap
+each slot's pointer (1.3; `ArcSwap::swap` before), and a reader never
+takes a lock.
 
 ### Fragment strategies (`fragment_strategies.rs`)
 

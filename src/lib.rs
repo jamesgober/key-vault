@@ -175,6 +175,8 @@ pub mod tee;
 #[cfg(test)]
 mod test_util;
 mod vault;
+#[cfg(windows)]
+mod win32;
 
 #[doc(hidden)]
 pub use crate::rng::__private;
@@ -194,6 +196,8 @@ pub use crate::fetcher::EnvFetch;
 pub use crate::fetcher::FileFetch;
 #[cfg(feature = "fetcher-keychain")]
 pub use crate::fetcher::KeychainFetch;
+#[cfg(feature = "fetcher-os")]
+pub use crate::fetcher::OsFetch;
 #[cfg(feature = "fetcher-tpm")]
 #[allow(deprecated)]
 pub use crate::fetcher::TpmFetch;
