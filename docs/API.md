@@ -1035,6 +1035,12 @@ Storing one:
   or Credential Manager. The password is stored as UTF-16 and returned as
   UTF-8; a credential that is not UTF-16 text is refused.
 - macOS: `security add-generic-password -s my-app.master -a my-app -w <secret>`.
+  The Keychain asks before a program reads an item another program
+  stored, such as the `security` tool: run the program once where someone
+  can answer and choose Always Allow. A read never shows that prompt
+  itself (since 1.3.1): it turns prompts off for the one call, so an item
+  that needs approval, or a locked keychain, is `Acquisition` at once
+  instead of a wait no one can end.
 - Linux: `LoadCredential=my-app.master:/path`,
   `LoadCredentialEncrypted=` (from `systemd-creds encrypt`, which can seal
   to the TPM), or `SetCredential=` in the service's unit. One trailing

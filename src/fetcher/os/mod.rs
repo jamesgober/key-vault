@@ -9,6 +9,8 @@
 //!   `SecItemCopyMatching`. The service is the configured name; the first
 //!   item for it is read, whatever its account. `security
 //!   add-generic-password -s <name> -a <account> -w <secret>` stores one.
+//!   A read never prompts: an item this program is not yet allowed to read,
+//!   or a locked keychain, is an error at once (see `macos.rs`).
 //! - **Other Unix systems**: a systemd credential, the file named by the
 //!   configured name in `$CREDENTIALS_DIRECTORY` (`LoadCredential=`,
 //!   `LoadCredentialEncrypted=`, or `SetCredential=` in the service's
