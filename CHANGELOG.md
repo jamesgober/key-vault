@@ -38,9 +38,10 @@ Patch release: `OsFetch` never waits for a Keychain prompt.
   user interaction off for its one `SecItemCopyMatching` call and asks
   with `kSecUseAuthenticationUI` set to fail, so such a read is
   `Error::Acquisition` at once, with a reason that says to allow the
-  program (Always Allow) or unlock the keychain. Reads are serialised
-  while prompts are off, since the switch is per process; another
-  thread's Keychain call in that moment cannot prompt either. Both calls
+  program (Always Allow) or unlock the keychain. The switch is per
+  process: for the length of one read it also turns Keychain prompts off
+  for any other code in the program, which key-vault cannot serialise
+  (its own reads take turns). Both calls
   are deprecated by Apple and still work; the `LocalAuthentication`
   context Apple names instead covers only the data-protection keychain,
   which this read does not search. Cost: two calls and one lock per read,
