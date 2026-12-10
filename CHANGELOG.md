@@ -25,6 +25,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.1] - 2026-12-10
+
+Patch release: `OsFetch` never waits for a Keychain prompt.
+
+### Fixed
+
+- macOS: an `OsFetch` read of an item the program was not allowed to read
+  (one another program stored, such as the `security` tool) or of a
+  locked keychain waited for someone to answer the Keychain's prompt. A
+  service with no one at the screen waited forever. A read now turns
+  user interaction off for its one `SecItemCopyMatching` call and asks
+  with `kSecUseAuthenticationUI` set to fail, so such a read is
+  `Error::Acquisition` at once, with a reason that says to allow the
+  program (Always Allow) or unlock the keychain. The switch is per
+  process: for the length of one read it also turns Keychain prompts off
+  for any other code in the program, which key-vault cannot serialise
+  (its own reads take turns). Both calls
+  are deprecated by Apple and still work; the `LocalAuthentication`
+  context Apple names instead covers only the data-protection keychain,
+  which this read does not search. Cost: two calls and one lock per read,
+  microseconds against the Keychain read itself. Windows and Linux are
+  unchanged.
+
+### Tests
+
+- macOS: an item the `security` tool stores is refused at once, not
+  waited for (the test ends the run if the read takes over a minute).
+
+---
+
 ## [1.3.0] - 2026-12-09
 
 Minor release: a fetcher for each operating system's own credential
