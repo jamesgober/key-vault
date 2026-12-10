@@ -109,8 +109,22 @@ fn lock_failures_are_reported_refused_when_strict_and_retried() {
     println!("at the limit after {unlocked_at} keys: {status:?}");
     assert!(status.unlocked() > 0);
     assert!(!status.all_locked());
-    // Reported once for the run of failures, not once per key.
-    assert_eq!(monitor.failures.load(Ordering::SeqCst), 1);
+    // Reported once per run of keys that could not be locked, not once per
+    // key. A key whose blocks all land on pages already locked ends a run,
+    // and how many do depends on what else shares the pages, so the runs
+    // are counted from the keys, in the order they were registered.
+    let mut runs = 0;
+    let mut in_run = false;
+    for &h in &handles {
+        let unlocked = vault.is_memory_locked(h) == Some(false);
+        if unlocked && !in_run {
+            runs += 1;
+        }
+        in_run = unlocked;
+    }
+    assert!(runs >= 1);
+    assert!(runs < status.unlocked(), "a report for every key");
+    assert_eq!(monitor.failures.load(Ordering::SeqCst), runs);
 
     // Strict locking refuses the key and stores nothing.
     let refused = strict.register("strict", key());
