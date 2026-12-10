@@ -20,9 +20,9 @@ core (centre) which delegates to the strategy traits (right):
 ```
 ┌──────────────────────────┐    ┌──────────────────────┐    ┌─────────────────────┐
 │  KeyVault                │ →  │  VaultInner          │ →  │  FragmentStrategy   │
-│  KeyVaultBuilder         │    │   ArcSwap<HashMap<   │    │  DecoyStrategy      │
-│  fragment / defragment   │    │     KeyId, KeyEntry  │    │  Codex              │
-│  register / with_key /   │    │   >>                 │    │  SecurityMonitor    │
+│  KeyVaultBuilder         │    │   ArcCell<Snapshot>  │    │  DecoyStrategy      │
+│  fragment / defragment   │    │   (id + name tries)  │    │  Codex              │
+│  register / with_key /   │    │                      │    │  SecurityMonitor    │
 │  rotate / unregister     │    │   audit: Arc<dyn>    │    │  AuditSink          │
 │  unlock_with_master      │    │   monitor: Arc<dyn>  │    │                     │
 │                          │    │   codex:  Arc<dyn>   │    │                     │
@@ -72,13 +72,23 @@ zero-on-drop byte buffer — until the caller's scoped callback returns.
 ### `src/vault/` — the orchestrator
 
 `KeyVault` is a thin `Arc<VaultInner>` wrapper. Cloning a vault is
-cheap (atomic refcount). Reads are lock-free through `ArcSwap`; writes
-(register / rotate / unregister) are serialized by a writer mutex
-(since 1.0.2).
+cheap (atomic refcount). Reads go through `ArcCell` (`sync.rs`, 1.3):
+the cell keeps one slot per group of threads (the hardware thread count
+rounded up to a power of two, 4 to 64), each a mutex on its own 128-byte
+line holding its own `Arc` of the snapshot, padded to 128 bytes. A read
+locks its own thread's slot, clones that `Arc` and unlocks, so readers
+on different threads write to no shared line while there are no more
+reading threads than slots, and a read holds a reference rather than a
+lock. Writes (register / rotate / unregister) are serialized by a
+writer mutex (since 1.0.2) and swap a fresh `Arc` of the new snapshot
+into every slot without waiting for readers; a reader still holding a
+replaced snapshot keeps it alive through its own reference. The cell has
+no `unsafe` code and is model-checked with loom. Before 1.3 it was
+`arc_swap::ArcSwap`.
 
 ```rust
 struct VaultInner {
-    keys: ArcSwap<Snapshot>,         // no_std: spin-locked Arc<Snapshot>
+    keys: ArcCell<Snapshot>,         // a locked slot per thread group; no_std: one spin-locked Arc
     writer: Mutex<()>,
     config: VaultConfig,
     fragmenter: Fragmenter,          // Standard (static dispatch) or Arc<dyn FragmentStrategy>
@@ -109,7 +119,7 @@ struct KeyEntry {
 }
 ```
 
-**Hot path** (`with_key`): load the `ArcSwap` snapshot, look up the
+**Hot path** (`with_key`): load the snapshot from this thread's slot, look up the
 entry in the id trie, check the per-key lockout (one atomic load of the
 key's own lock word), open the protected region if there is one,
 defragment into the thread-local scratch buffer (page-locked,
@@ -124,8 +134,9 @@ before, it panicked).
 **Write path** (`register` / `rotate` / `unregister`): fragment the new
 key outside any lock, then take the writer mutex, load the current
 snapshot, re-check the precondition (name not taken, key still
-present), build the new snapshot and `swap` it in, and release the
-mutex. Readers either see the old snapshot or the new one, never a torn
+present), build the new snapshot and `swap` it into every slot, and
+release the mutex; the replaced snapshots are dropped after it, or by
+the last reader still holding one. Readers either see the old snapshot or the new one, never a torn
 intermediate. The snapshot is a pair of persistent hash tries (32-way
 branches, at most 13 levels): a write copies the nodes on one path and
 shares everything else, so its cost does not grow with the number of
@@ -320,14 +331,18 @@ KeyHandle from caller, new RawKey
 | Crate | Used for |
 |-------|----------|
 | `subtle` | Constant-time `KeyHandle` equality + master-key digest comparison |
-| `arc-swap` | Lock-free reads + atomic writes on the named-key registry |
 | `getrandom` | CSPRNG seeding for the fragmenter and decoy strategies |
 | `blake3` | Key normalisation hash + master-key digest hash + XOF in `KeyDerivedDecoy` |
 | `zeroize` | Wiping of every secret-bearing buffer the crate owns (always on since 1.0.2) |
 | `keyring` (`fetcher-keychain` feature) | OS keychain integration |
 | `tracing` (`monitor-tracing` feature) | `LogMonitor` and `LogAudit` event emission |
 | `libc` (Unix) | `mlock(2)` / `munlock(2)` |
-| `windows-sys` (Windows) | `VirtualLock` / `VirtualUnlock` |
+
+Windows calls (`VirtualLock`, `VirtualAlloc`, the working-set calls,
+`CredReadW`) and the macOS Keychain calls used by `OsFetch` are declared
+in the crate (`src/win32.rs`, `src/fetcher/os/`) since 1.3; before,
+`arc-swap` held the registry and `windows-sys` declared the Windows
+calls.
 
 Dev-only: `criterion`, `proptest`, `dhat`. Fuzz workspace pulls in
 `libfuzzer-sys` and `arbitrary`.

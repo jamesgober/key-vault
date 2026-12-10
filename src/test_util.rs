@@ -77,7 +77,7 @@ fn mapping_range(line: &str) -> Option<(usize, usize)> {
 /// `Protect` value of the region containing `addr`, from `VirtualQuery`.
 #[cfg(windows)]
 pub(crate) fn virtual_query_protect(addr: usize) -> u32 {
-    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+    use crate::win32::{MEMORY_BASIC_INFORMATION, VirtualQuery};
     // SAFETY: all-zero is a valid MEMORY_BASIC_INFORMATION.
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { core::mem::zeroed() };
     // SAFETY: `info` is a valid out-buffer of the size we pass.

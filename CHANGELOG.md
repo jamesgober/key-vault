@@ -25,6 +25,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-12-09
+
+Minor release: a fetcher for each operating system's own credential
+store with no dependency, a typed error for a missing secret, and two
+dependencies fewer. No breaking changes; `KeychainFetch` and
+`fetcher-keychain` are unchanged.
+
+### Added
+
+- `OsFetch` (feature `fetcher-os`, implies `std`): reads a text secret by
+  name from Credential Manager on Windows (a generic credential, through
+  `CredReadW`), the Keychain on macOS (a generic password whose service is
+  the name, through `SecItemCopyMatching`), or systemd credentials on
+  other Unix systems (`$CREDENTIALS_DIRECTORY/<name>`, one trailing
+  newline removed). The platform calls are declared in the crate, so the
+  feature adds no dependency. `OsFetch::new` refuses names that would
+  mean different things on different platforms (empty, over 255 bytes,
+  control characters, `/`, `\`, `.` and `..`). `fetcher-all` includes it.
+- `Error::SecretNotFound { source, name }`: the store holds no secret
+  under the name. `OsFetch` returns it on every platform; a store that
+  cannot be reached (Linux: `$CREDENTIALS_DIRECTORY` not set) stays
+  `Acquisition`.
+
+### Changed
+
+- The registry no longer uses `arc-swap`. Its replacement (`src/sync.rs`)
+  keeps a locked slot per group of threads, each on its own 128-byte line
+  with its own `Arc` of the snapshot (padded to its own line too). A read
+  locks its thread's slot, clones that `Arc` and unlocks; a write swaps a
+  fresh `Arc` into every slot without waiting for readers, and a reader
+  still holding a replaced snapshot keeps it alive through its own
+  reference. No `unsafe` code; model-checked with loom. Cost against
+  1.2.0, measured alternately on one machine with 32 slots: a read about
+  4 to 10 ns more (`with_key` 39-40 ns against 30-35 ns), concurrent reads
+  3 to 10% less, a write about 2.5 to 4.5 us more (`register` of a 16-byte
+  key 5.9-6.6 us against 1.7-1.8 us), vault construction 2.1-2.3 us
+  against 0.6 us. See `docs/PERFORMANCE.md`.
+- The Windows calls (`VirtualLock`, `VirtualAlloc`, `VirtualProtect`, the
+  working-set calls and the rest) are declared in `src/win32.rs` instead
+  of coming from `windows-sys`. The declarations are checked against the
+  documented struct sizes in tests.
+- `zeroize` without its `derive` feature, which nothing used: no
+  proc-macro crates (`zeroize_derive`, `syn`, `quote`, `proc-macro2`) in
+  the build.
+- Every new `unsafe` block carries a SAFETY comment;
+  `unsafe_op_in_unsafe_fn` and `clippy::undocumented_unsafe_blocks` stay
+  denied. MSRV stays 1.85.
+
+### Tests
+
+- Credential Manager on Windows and the Keychain on macOS: each test
+  creates a real item, reads it through `OsFetch`, deletes it, and checks
+  that the next read is `SecretNotFound`. systemd credentials on Linux
+  against a temporary `$CREDENTIALS_DIRECTORY`. CI runs each on its own
+  OS with only `std` and `fetcher-os` enabled.
+- A loom model of the registry cell, run in CI as its own job, over
+  every interleaving of: two readers against a writer replacing the key,
+  two writers racing with a reader, and a reader holding a key across a
+  replace by another thread and one of its own. The model key is wiped
+  and counted by its `Drop`; every read checks the key is intact and not
+  yet dropped, and afterwards every replaced key has been dropped exactly
+  once and the current one not at all.
+- Unit tests of the cell: slot and value alignment, a write reaching
+  every slot, a replaced value kept alive by the reader holding it, a
+  write inside a read, and readers racing writes seeing values in order.
+  Miri (`-Zmiri-strict-provenance`) over them: no undefined behaviour.
+- `serde_json` and `pin-project-lite` (development dependencies only)
+  updated in `Cargo.lock` for RUSTSEC-2026-0649, -0650 and -0659 and a
+  yanked release.
+- `cargo semver-checks` against 1.2.0: 196 checks pass, no semver update
+  required.
+
+---
+
 ## [1.2.0] - 2026-11-11
 
 Minor release: security and performance fixes, new API, no breaking

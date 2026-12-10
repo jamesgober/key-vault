@@ -61,8 +61,9 @@ configures, so turning one on changes nothing for existing vaults.
 | `fetcher-env` |   | Compiles `EnvFetch`. Implies `std`. |
 | `fetcher-file` |   | Compiles `FileFetch` (plaintext key file). Implies `std`. |
 | `fetcher-keychain` |   | Compiles `KeychainFetch` with `keyring`'s native stores (Keychain Services, Credential Manager, Secret Service over pure-Rust D-Bus). Implies `std`. |
+| `fetcher-os` |   | (1.3) Compiles `OsFetch`: Credential Manager, the macOS Keychain, or systemd credentials, with no dependency. Implies `std`. |
 | `fetcher-tpm` |   | Compiles `TpmFetch`, which is **not implemented**, always returns an error, and is deprecated since 1.1.1. Implies `std`. |
-| `fetcher-all` |   | `fetcher-keychain` + `fetcher-file` + `fetcher-env`. |
+| `fetcher-all` |   | `fetcher-keychain` + `fetcher-os` + `fetcher-file` + `fetcher-env`. |
 | `monitor-tracing` |   | Compiles `LogMonitor` and `LogAudit` (pulls in `tracing`). Implies `monitor` and `std`. |
 | `fragment-standard` | ✅ | `from_features()`: `StandardFragmenter` (when no other `fragment-*` feature is on). |
 | `fragment-interleaved` |   | `from_features()`: `InterleavedFragmenter`. |
@@ -219,6 +220,7 @@ The crate-wide error type. `#[non_exhaustive]`; future variants additive.
 |---------|---------|
 | `Acquisition { source, reason }` | A `KeyFetch` impl failed; `source` names the fetcher, `reason` is sanitized prose. |
 | `KeyNotFound` | Requested key id is not registered with the vault. |
+| `SecretNotFound { source, name }` | (1.3) The fetcher's store holds no secret under `name` (`OsFetch`). A store that cannot be reached is `Acquisition`. |
 | `Fragment(String)` | Fragmentation failed (configuration error or input outside supported bounds). |
 | `Defragment(String)` | Reassembly failed (layout/chunk mismatch, corruption). |
 | `Decoy(String)` | A `DecoyStrategy` cannot produce the requested output. |
@@ -514,8 +516,9 @@ default.
   defragmentation fails. Copies `f` makes are not wiped. Returns
   `Error::LockedOut` if the vault or this key is locked out. `f` may
   call `with_key` again (1.2): the inner call gets its own locked
-  buffer. Readers take no lock and write no shared memory, so threads
-  reading the same key do not slow each other down (1.2).
+  buffer. Readers write no shared memory (1.2; they lock only their own
+  thread's registry slot, 1.3), so threads reading the same key do not
+  slow each other down.
 - `rotate(handle, new_key: RawKey) -> Result<()>` — atomic swap.
   Concurrent readers see either the old or the new fragmentation,
   never a torn read. Returns `Error::KeyNotFound` if a concurrent
@@ -844,7 +847,7 @@ pub trait KeyFetch: Send + Sync {
 
 Built-in implementations, each feature-gated:
 [`EnvFetch`](#envfetch), [`FileFetch`](#filefetch) (plaintext file),
-[`KeychainFetch`](#keychainfetch). [`TpmFetch`](#tpmfetch) is **not
+[`KeychainFetch`](#keychainfetch), [`OsFetch`](#osfetch) (1.3). [`TpmFetch`](#tpmfetch) is **not
 implemented** and always returns an error.
 
 **Example (custom impl):**
@@ -1007,6 +1010,62 @@ let binary = KeychainFetch::new("my-app", "aes-key")
     .binary()
     .fetch(&FetchContext::new("aes"))?;
 # let _ = (password, binary);
+# Ok(())
+# }
+```
+
+<hr>
+
+### `OsFetch`
+
+Source: `src/fetcher/os/` · Feature: `fetcher-os` · Since 1.3
+
+Reads a text secret from the operating system's own credential store,
+with no dependency: the platform calls are declared in the crate.
+
+| Platform | Store | The name is | Read with |
+|----------|-------|-------------|-----------|
+| Windows | Credential Manager, a generic credential | the target name | `CredReadW` |
+| macOS | the Keychain, a generic password | the service (the first item, any account) | `SecItemCopyMatching` |
+| Other Unix | systemd credentials | the file name in `$CREDENTIALS_DIRECTORY` | a file read |
+
+Storing one:
+
+- Windows: `cmdkey /generic:my-app.master /user:my-app /pass:<secret>`,
+  or Credential Manager. The password is stored as UTF-16 and returned as
+  UTF-8; a credential that is not UTF-16 text is refused.
+- macOS: `security add-generic-password -s my-app.master -a my-app -w <secret>`.
+- Linux: `LoadCredential=my-app.master:/path`,
+  `LoadCredentialEncrypted=` (from `systemd-creds encrypt`, which can seal
+  to the TPM), or `SetCredential=` in the service's unit. One trailing
+  newline is removed. Secret Service is not read: it needs D-Bus and a
+  desktop session, which servers do not have; use `KeychainFetch` for it.
+
+**Constructor:**
+
+- `OsFetch::new(name: impl Into<String>) -> Result<Self>`: refuses
+  (`InvalidConfig`) an empty name, one over 255 bytes, one holding a
+  control character, `/` or `\`, and `.` or `..`, so one name works on
+  every platform.
+- `name(&self) -> &str`.
+
+**Errors.** No secret under the name: `Error::SecretNotFound { source:
+"os", name }`. The store failing (Linux: `$CREDENTIALS_DIRECTORY` not
+set), or a Windows credential that is not text: `Error::Acquisition`.
+
+**Copies.** The secret is returned in a `RawKey` (wiped on drop), and the
+buffers the fetcher fills on the way are wiped. The copies the OS returns
+(`CredReadW`'s buffer, the Keychain's `CFData`) are freed by the system's
+own calls, which do not wipe them.
+
+**Example:**
+
+```rust,no_run
+use key_vault::{FetchContext, KeyFetch, OsFetch};
+
+# fn main() -> Result<(), key_vault::Error> {
+let raw = OsFetch::new("my-app.master")?.fetch(&FetchContext::new("master"))?;
+# let _ = raw;
 # Ok(())
 # }
 ```
@@ -1965,7 +2024,7 @@ per-layer architecture and threat-model coverage.
   `mprotect` via `libc`; no per-page dump exclusion. Secure Enclave
   detection via target triple.
 - **Windows**: x86_64. `VirtualLock`, `WerRegisterExcludedMemoryBlock`,
-  `VirtualAlloc` / `VirtualProtect` via `windows-sys`. No Apple SE / AWS
+  `VirtualAlloc` / `VirtualProtect`, declared in the crate (1.3; through `windows-sys` before). No Apple SE / AWS
   Nitro detection.
 - **FreeBSD / DragonFly**: `MADV_NOCORE` for dump exclusion (compiled,
   not tested in CI).

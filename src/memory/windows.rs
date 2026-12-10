@@ -18,17 +18,12 @@
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use windows_sys::Win32::Foundation::{ERROR_WORKING_SET_QUOTA, GetLastError};
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetProcessWorkingSetSize, SetProcessWorkingSetSize,
+use crate::win32::{
+    ERROR_WORKING_SET_QUOTA, GetCurrentProcess, GetLastError, GetModuleHandleW, GetProcAddress,
+    GetProcessWorkingSetSize, GetSystemInfo, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS,
+    PAGE_READONLY, PAGE_READWRITE, SYSTEM_INFO, SetProcessWorkingSetSize, VirtualAlloc,
+    VirtualFree, VirtualLock, VirtualProtect, VirtualUnlock,
 };
-
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_PROTECTION_FLAGS, PAGE_READONLY,
-    PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualLock, VirtualProtect, VirtualUnlock,
-};
-use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 
 use super::Access;
 
@@ -104,7 +99,7 @@ pub(super) unsafe fn lock_pages(ptr: *const u8, len: usize) -> bool {
     // given range into the working set. The pointer/length pair are passed
     // straight through; the kernel rejects invalid ranges rather than
     // corrupting state.
-    if unsafe { VirtualLock(ptr as *mut c_void, len) } != 0 {
+    if unsafe { VirtualLock(ptr.cast::<c_void>(), len) } != 0 {
         return true;
     }
     // SAFETY: reads the calling thread's last-error value; no
@@ -114,7 +109,7 @@ pub(super) unsafe fn lock_pages(ptr: *const u8, len: usize) -> bool {
         return false;
     }
     // SAFETY: as above.
-    unsafe { VirtualLock(ptr as *mut c_void, len) != 0 }
+    unsafe { VirtualLock(ptr.cast::<c_void>(), len) != 0 }
 }
 
 /// Release the lock on `len` bytes starting at `ptr`.
@@ -126,7 +121,7 @@ pub(super) unsafe fn lock_pages(ptr: *const u8, len: usize) -> bool {
 pub(super) unsafe fn unlock_pages(ptr: *const u8, len: usize) {
     // SAFETY: pointer/length describe pages that were successfully
     // `VirtualLock`'d by this module.
-    let _ = unsafe { VirtualUnlock(ptr as *mut c_void, len) };
+    let _ = unsafe { VirtualUnlock(ptr.cast::<c_void>(), len) };
 }
 
 /// `WerRegisterExcludedMemoryBlock` (Windows 10 1709 and later).
@@ -260,12 +255,12 @@ pub(super) unsafe fn unmap_region(ptr: *mut u8, _len: usize) {
 /// [`Access::None`], nothing may touch the memory until access is
 /// restored.
 pub(super) unsafe fn protect(ptr: *mut u8, len: usize, access: Access) -> bool {
-    let prot: PAGE_PROTECTION_FLAGS = match access {
+    let prot: u32 = match access {
         Access::None => PAGE_NOACCESS,
         Access::Read => PAGE_READONLY,
         Access::ReadWrite => PAGE_READWRITE,
     };
-    let mut old: PAGE_PROTECTION_FLAGS = 0;
+    let mut old: u32 = 0;
     // SAFETY: per the caller's contract the range is our own committed
     // region; `old` is a valid out-pointer.
     unsafe { VirtualProtect(ptr.cast(), len, prot, &raw mut old) != 0 }
